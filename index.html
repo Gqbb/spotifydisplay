@@ -24,6 +24,13 @@ button{font-family:inherit;border:0;background:none;color:#fff;cursor:pointer;-w
 #ctrl #play svg{fill:#000}
 #status{display:none;position:absolute;left:20px;right:20px;bottom:16px;padding:14px 18px;background:#282828;border-radius:8px;font-size:16px;text-align:center}
 .pill{background:#1db954;color:#000;font-weight:bold;font-size:15px;border-radius:22px;padding:12px 22px;margin:6px}
+button{-webkit-touch-callout:none}
+#ctrl #play.held{opacity:.5}
+#panel{display:none;position:absolute;top:0;left:0;right:0;bottom:0;background:#000;text-align:center;padding:200px 40px}
+#cover{-webkit-touch-callout:none}
+#cover.held{opacity:.5}
+body.tinted #artist,body.tinted #times{color:#e0e0e0}
+body.tinted #bar{background:rgba(255,255,255,.25)}
 #login{display:none;position:absolute;top:0;left:0;right:0;bottom:0;background:#000;text-align:center;padding:90px 40px;overflow:auto}
 #login p{color:#b3b3b3;font-size:16px;line-height:24px}
 input,textarea{width:100%;max-width:560px;box-sizing:border-box;padding:10px;font-size:14px;background:#181818;color:#fff;border:1px solid #555;border-radius:6px;-webkit-user-select:text}
@@ -48,21 +55,28 @@ body.solo #cover{border-radius:0}
   </div>
 </div>
 <div id="status"><span id="msg"></span> <button class="pill" id="relogin">Rifai il login</button></div>
+<div id="panel">
+  <h2>Trasferisci accesso</h2>
+  <p>Vedrai il codice da copiare e questo dispositivo verrà scollegato.</p>
+  <button class="pill" id="confirm">Mostra il codice</button>
+  <button class="pill" id="cancel">Annulla</button>
+</div>
 <div id="login">
   <h1>Now Playing</h1>
   <p id="loginMsg">Collega il tuo account Spotify.</p>
   <button class="pill" id="go">Accedi con Spotify</button>
-  <p>Se la pagina di Spotify non si apre su questo iPad: accedi da un computer con questo stesso indirizzo, tieni premuto il titolo del brano, premi «Trasferisci accesso» e incolla qui il codice.</p>
+  <p>Se la pagina di Spotify non si apre su questo iPad: accedi da un computer con questo stesso indirizzo, tieni premuto Play/Pausa, premi «Mostra il codice» e incolla qui il codice.</p>
   <input id="code" placeholder="Codice di accesso" autocorrect="off" autocapitalize="off">
   <br><button class="pill" id="useCode">Usa il codice</button>
   <br><button class="pill" id="export">Trasferisci accesso</button>
   <p><textarea id="out" rows="4" readonly style="display:none"></textarea></p>
+  <button class="pill" id="copy" style="display:none">Copia codice</button>
 </div>
 
 <script>
 /* ====== CONFIGURAZIONE ====== */
-var CLIENT_ID = '14875b0508fe429484ac48ab0f7bf818';
-var REDIRECT_URI = 'https://gqbb.github.io/spotifydisplay/index.html';
+var CLIENT_ID = 'INSERISCI_IL_TUO_CLIENT_ID';
+var REDIRECT_URI = 'https://tuo-dominio.example/index.html';
 var POLL_MS = 4000;
 /* ============================ */
 
@@ -149,6 +163,8 @@ function logout(text) {
   $('status').style.display = 'none';
   $('loginMsg').textContent = text;
   $('login').style.display = 'block';
+  $('out').style.display = $('copy').style.display = 'none';
+  $('out').value = '';
 }
 
 function showStatus(text) {
@@ -214,6 +230,53 @@ function setPlaying(v) {
   $('icon').setAttribute('d', v ? 'M6 4h4v16H6zM14 4h4v16h-4z' : 'M7 4l13 8-13 8z');
 }
 
+var colorOn = load('color') === '1', artUrl = '', tint = null;
+
+function paint() {
+  var on = colorOn && tint;
+  document.body.classList[on ? 'add' : 'remove']('tinted');
+  document.body.style.backgroundImage = on ?
+    'linear-gradient(to bottom, rgb(' + tint.join(',') + '), rgb(' +
+    tint.map(function (v) { return Math.round(v * 0.25); }).join(',') + '))' : 'none';
+}
+
+/* Colore prevalente della copertina, privilegiando le tinte vivaci */
+function pickColor(img) {
+  var c = document.createElement('canvas'), g = c.getContext('2d'), p, i, r, gr, bl, key, b, best, boxes = {}, rgb, k;
+  c.width = c.height = 32;
+  g.drawImage(img, 0, 0, 32, 32);
+  p = g.getImageData(0, 0, 32, 32).data;
+  for (i = 0; i < p.length; i += 4) {
+    r = p[i]; gr = p[i + 1]; bl = p[i + 2];
+    key = (r >> 6) + '-' + (gr >> 6) + '-' + (bl >> 6);
+    b = boxes[key] || (boxes[key] = { w: 0, r: 0, g: 0, b: 0 });
+    k = 0.1 + (Math.max(r, gr, bl) - Math.min(r, gr, bl)) / 255;
+    b.w += k; b.r += r * k; b.g += gr * k; b.b += bl * k;
+  }
+  for (key in boxes) { if (!best || boxes[key].w > best.w) { best = boxes[key]; } }
+  rgb = [best.r / best.w, best.g / best.w, best.b / best.w];
+  /* scurisce le tinte chiare per lasciare leggibile il testo bianco */
+  k = Math.min(1, 115 / (0.3 * rgb[0] + 0.6 * rgb[1] + 0.1 * rgb[2] || 1));
+  return rgb.map(function (v) { return Math.round(v * k); });
+}
+
+function loadColor(url) {
+  var img;
+  if (url === artUrl) { return; }
+  artUrl = url;
+  tint = null;
+  if (!url) { paint(); return; }
+  img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.onload = function () {
+    if (url !== artUrl) { return; }
+    try { tint = pickColor(img); } catch (e) { tint = null; }
+    paint();
+  };
+  img.onerror = function () { if (url === artUrl) { paint(); } };
+  img.src = url + '?canvas';
+}
+
 function render(d) {
   var item = d && d.item, images, names = [], i;
   if (!item) {
@@ -222,6 +285,7 @@ function render(d) {
     $('title').textContent = d ? 'Contenuto non disponibile' : 'Nessun brano';
     $('artist').textContent = d ? 'Pubblicità o contenuto senza dettagli' : 'Avvia la musica su un dispositivo Spotify';
     $('cover').style.backgroundImage = 'none';
+    loadColor('');
   } else {
     images = item.album ? item.album.images : item.images;
     if (item.artists) {
@@ -230,6 +294,7 @@ function render(d) {
     $('title').textContent = item.name;
     $('artist').textContent = names.join(', ');
     $('cover').style.backgroundImage = images && images.length ? 'url("' + images[0].url + '")' : 'none';
+    loadColor(images && images.length ? images[0].url : '');
     progress = d.progress_ms || 0;
     duration = item.duration_ms;
     stamp = new Date().getTime();
@@ -281,7 +346,7 @@ function command(method, path) {
 }
 
 function layout() {
-  var w = window.innerWidth, h = window.innerHeight, solo = document.body.className === 'solo';
+  var w = window.innerWidth, h = window.innerHeight, solo = document.body.classList.contains('solo');
   var size = solo ? Math.min(w, h) : Math.min(h - 80, Math.round(w * 0.52));
   $('cover').style.width = $('cover').style.height = size + 'px';
 }
@@ -292,10 +357,12 @@ function start() {
 }
 
 $('cover').onclick = function () {
-  document.body.className = document.body.className === 'solo' ? '' : 'solo';
+  if (this.held) { this.held = false; return; }
+  document.body.classList.toggle('solo');
   layout();
 };
 $('play').onclick = function () {
+  if (this.held) { this.held = false; return; }
   var pause = playing;
   progress += playing ? new Date().getTime() - stamp : 0;
   stamp = new Date().getTime();
@@ -312,47 +379,51 @@ $('useCode').onclick = function () {
   save('refresh', code); save('access', '');
   start();
 };
-$('export').onclick = function () {
+function exportCode() {
   var token = load('refresh');
   if (!token) { $('loginMsg').textContent = 'Prima accedi con Spotify su questo dispositivo.'; return; }
   logout('Copia il codice sull’iPad. Questo dispositivo è stato scollegato.');
   $('out').style.display = 'inline-block';
   $('out').value = token;
+  $('copy').style.display = 'inline-block';
+}
+$('export').onclick = exportCode;
+$('confirm').onclick = function () { $('panel').style.display = 'none'; exportCode(); };
+$('cancel').onclick = function () { $('panel').style.display = 'none'; };
+$('copy').onclick = function () {
+  var out = $('out'), ok = false;
+  out.readOnly = false;
+  out.focus();
+  out.setSelectionRange(0, out.value.length);
+  try { ok = document.execCommand('copy'); } catch (e) {}
+  $('loginMsg').textContent = ok ? 'Codice copiato.' : 'Codice selezionato: tocca «Copia» nel menu, oppure tieni premuto sul codice.';
 };
 
-window.onresize = layout;
-window.addEventListener('orientationchange', function () { setTimeout(layout, 300); });
-setInterval(draw, 500);
-layout();
-
-(function init() {
-  var q = {}, parts = window.location.search.slice(1).split('&'), i, kv;
-  for (i = 0; i < parts.length; i++) { kv = parts[i].split('='); q[kv[0]] = decodeURIComponent(kv[1] || ''); }
-  if (q.code || q.error) {
-    if (window.history.replaceState) { window.history.replaceState({}, '', window.location.pathname); }
-    if (q.error || q.state !== load('state')) { logout('Login non riuscito. Riprova.'); return; }
-    tokenRequest({ grant_type: 'authorization_code', code: q.code, redirect_uri: REDIRECT_URI, code_verifier: load('verifier') },
-      function (ok) {
-        if (!ok) { logout('Login non riuscito. Riprova.'); return; }
-        start();
-      });
-  } else if (load('refresh')) {
-    start();
-  } else {
-    logout('Collega il tuo account Spotify.');
+/* Pressione prolungata: l'azione parte al rilascio e annulla il tocco normale */
+function longPress(el, action) {
+  var timer;
+  function press() {
+    el.held = false;
+    clearTimeout(timer);
+    timer = setTimeout(function () { el.held = true; el.classList.add('held'); }, 1200);
   }
-}());
-
-/* Tieni premuto il titolo per tornare alla schermata di accesso/trasferimento */
-var hold;
-$('title').addEventListener('touchstart', function () {
-  hold = setTimeout(function () { $('login').style.display = 'block'; }, 1500);
+  function release(e) {
+    clearTimeout(timer);
+    el.classList.remove('held');
+    if (el.held) { e.preventDefault(); action(); }
+  }
+  el.addEventListener('touchstart', press);
+  el.addEventListener('touchend', release);
+  el.addEventListener('touchcancel', function () { clearTimeout(timer); el.held = false; el.classList.remove('held'); });
+  el.addEventListener('mousedown', press);
+  el.addEventListener('mouseup', release);
+}
+longPress($('play'), function () { $('panel').style.display = 'block'; });
+longPress($('cover'), function () {
+  colorOn = !colorOn;
+  save('color', colorOn ? '1' : '0');
+  paint();
 });
-$('title').addEventListener('touchend', function () { clearTimeout(hold); });
-$('title').addEventListener('mousedown', function () {
-  hold = setTimeout(function () { $('login').style.display = 'block'; }, 1500);
-});
-$('title').addEventListener('mouseup', function () { clearTimeout(hold); });
 </script>
 </body>
 </html>
