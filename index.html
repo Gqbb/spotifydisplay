@@ -424,6 +424,31 @@ longPress($('cover'), function () {
   save('color', colorOn ? '1' : '0');
   paint();
 });
+
+window.onresize = layout;
+window.addEventListener('orientationchange', function () { setTimeout(layout, 300); });
+setInterval(draw, 500);
+layout();
+
+(function init() {
+  var q = {}, parts = window.location.search.slice(1).split('&'), i, kv;
+  for (i = 0; i < parts.length; i++) { kv = parts[i].split('='); q[kv[0]] = decodeURIComponent(kv[1] || ''); }
+  if (CLIENT_ID.indexOf('INSERISCI') === 0) {
+    logout('Manca la configurazione: inserisci CLIENT_ID e REDIRECT_URI nel file.');
+  } else if (q.code || q.error) {
+    if (window.history.replaceState) { window.history.replaceState({}, '', window.location.pathname); }
+    if (q.error || q.state !== load('state')) { logout('Login non riuscito. Riprova.'); return; }
+    tokenRequest({ grant_type: 'authorization_code', code: q.code, redirect_uri: REDIRECT_URI, code_verifier: load('verifier') },
+      function (ok) {
+        if (!ok) { logout('Login non riuscito. Riprova.'); return; }
+        start();
+      });
+  } else if (load('refresh')) {
+    start();
+  } else {
+    logout('Collega il tuo account Spotify.');
+  }
+}());
 </script>
 </body>
 </html>
