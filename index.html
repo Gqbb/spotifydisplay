@@ -425,6 +425,23 @@ longPress($('cover'), function () {
   paint();
 });
 
+/* Accesso automatico: solo l'iPad con iOS 9, quando è scollegato, legge chiave.txt.
+   Così il telefono non consuma per sbaglio il codice destinato all'iPad. */
+var IS_TARGET = /iPad.*OS 9_/.test(navigator.userAgent);
+
+function checkKeyFile() {
+  if (!IS_TARGET || load('refresh') || $('login').style.display !== 'block' || CLIENT_ID.indexOf('INSERISCI') === 0) { return; }
+  request('GET', 'chiave.txt?t=' + new Date().getTime(), {}, null, function (st, text) {
+    var key = (text || '').replace(/\s/g, '');
+    if (st !== 200 || !/^[A-Za-z0-9_\-]{20,}$/.test(key) || key === load('lastKey') || load('refresh')) { return; }
+    save('lastKey', key);
+    save('refresh', key);
+    save('access', '');
+    start();
+  });
+}
+setInterval(checkKeyFile, 10000);
+
 window.onresize = layout;
 window.addEventListener('orientationchange', function () { setTimeout(layout, 300); });
 setInterval(draw, 500);
@@ -447,6 +464,7 @@ layout();
     start();
   } else {
     logout('Collega il tuo account Spotify.');
+    checkKeyFile();
   }
 }());
 </script>
