@@ -55,6 +55,23 @@ body.on #cover,body.solo #cover{-webkit-transform:none;transform:none}
 #title{font-size:32px;line-height:40px;max-height:80px}
 #ctrl{margin-top:20px}
 }
+#ctrl button{width:72px;height:72px;margin:0 2px}
+#ctrl #play{border-radius:36px}
+#ctrl .mini{width:50px;position:relative}
+#ctrl .mini svg{width:24px;height:24px;fill:#b3b3b3}
+#ctrl .mini.active svg{fill:#1db954}
+.mini.active:after{content:"";position:absolute;left:23px;bottom:10px;width:4px;height:4px;border-radius:2px;background:#1db954}
+.mini.one:before{content:"1";position:absolute;top:10px;right:6px;font-size:11px;font-weight:bold;color:#1db954}
+#chip{display:block;max-width:100%;margin:14px auto 0;padding:7px 16px;border:1px solid #535353;border-radius:18px;font-size:13px;color:#1db954;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#toast{position:absolute;top:16px;right:16px;width:290px;padding:10px;box-sizing:border-box;display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center;background:rgba(40,40,40,.95);border-radius:8px;opacity:0;pointer-events:none;-webkit-transform:translateY(-12px);transform:translateY(-12px);-webkit-transition:opacity .4s,-webkit-transform .4s;transition:opacity .4s,transform .4s}
+#toast.show{opacity:1;-webkit-transform:none;transform:none}
+#nextArt{-webkit-flex:none;flex:none;width:52px;height:52px;background:#181818 center/cover;border-radius:4px}
+#nextText{min-width:0;margin-left:12px;font-size:13px;color:#b3b3b3}
+#nextText div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#nextTitle{color:#fff;font-size:15px;font-weight:bold}
+#devices{display:none;position:absolute;top:0;left:0;right:0;bottom:0;overflow:auto;background:rgba(0,0,0,.95);text-align:center;padding:80px 40px}
+#list button{display:block;width:100%;max-width:420px;margin:0 auto 8px;padding:16px;background:#282828;border-radius:8px;font-size:17px}
+#list button.active{color:#1db954}
 </style>
 </head>
 <body>
@@ -68,12 +85,17 @@ body.on #cover,body.solo #cover{-webkit-transform:none;transform:none}
     <div id="bar"><div id="fill"></div></div>
     <div id="times"><span id="now">0:00</span><span id="dur">0:00</span></div>
     <div id="ctrl">
+      <button id="shuffle" class="mini" aria-label="Riproduzione casuale"><svg viewBox="0 0 24 24"><path d="M10.6 9.2L5.4 4 4 5.4l5.2 5.2zM14.5 4l2 2L4 18.6 5.4 20 18 7.5l2 2V4zm.3 9.4l-1.4 1.4 3.1 3.1-2 2.1H20v-5.5l-2 2z"/></svg></button>
       <button id="prev" aria-label="Indietro"><svg viewBox="0 0 24 24"><path d="M5 4h3v16H5zM20 4v16L9 12z"/></svg></button>
       <button id="play" aria-label="Play o pausa"><svg viewBox="0 0 24 24"><path id="icon" d="M7 4l13 8-13 8z"/></svg></button>
       <button id="next" aria-label="Avanti"><svg viewBox="0 0 24 24"><path d="M16 4h3v16h-3zM4 4l11 8-11 8z"/></svg></button>
+      <button id="repeat" class="mini" aria-label="Ripeti"><svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2z"/></svg></button>
     </div>
+    <button id="chip"></button>
   </div>
 </div>
+<div id="toast"><div id="nextArt"></div><div id="nextText"><div>A seguire</div><div id="nextTitle"></div><div id="nextArtist"></div></div></div>
+<div id="devices"><h2>Dispositivi</h2><div id="list"></div><button class="pill" id="closeDev">Chiudi</button></div>
 <div id="status"><span id="msg"></span> <button class="pill" id="relogin">Rifai il login</button></div>
 <div id="panel">
   <h2>Trasferisci accesso</h2>
@@ -100,7 +122,8 @@ var REDIRECT_URI = 'https://gqbb.github.io/spotifydisplay/index.html';
 var POLL_MS = 4000;
 /* ============================ */
 
-var SCOPES = 'user-read-currently-playing user-modify-playback-state';
+var SCOPES = 'user-read-currently-playing user-read-playback-state user-modify-playback-state';
+var LEAD_MS = 15000; /* anticipo del banner «A seguire» */
 var playing = false, progress = 0, duration = 0, stamp = 0;
 var pollTimer = null, waiting = [], refreshing = false, session = 0;
 
@@ -180,6 +203,9 @@ function logout(text) {
   session++;
   clearTimeout(pollTimer);
   save('access', ''); save('refresh', ''); save('expires', '');
+  basic = false; off = {}; queueFor = ''; upNext = null;
+  $('devices').style.display = 'none';
+  $('toast').className = '';
   $('status').style.display = 'none';
   $('loginMsg').textContent = text;
   $('login').style.display = 'block';
@@ -224,11 +250,11 @@ function withToken(cb) {
   });
 }
 
-function api(method, path, done) {
+function api(method, path, done, body) {
   withToken(function (token) {
     if (!token) { done(0, ''); return; }
     request(method, 'https://api.spotify.com/v1/me/player' + path,
-      { Authorization: 'Bearer ' + token }, null, done);
+      body ? { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' } : { Authorization: 'Bearer ' + token }, body || null, done);
   });
 }
 
@@ -243,6 +269,7 @@ function draw() {
   $('fill').style.width = (duration ? p / duration * 100 : 0) + '%';
   $('now').textContent = fmt(p);
   $('dur').textContent = fmt(duration);
+  banner(duration - p);
 }
 
 function setPlaying(v) {
@@ -370,14 +397,19 @@ function schedule(ms) {
 function poll() {
   var mine = ++session;
   clearTimeout(pollTimer);
-  api('GET', '/currently-playing?additional_types=episode', function (st, text, x) {
+  api('GET', (basic ? '/currently-playing' : '') + '?additional_types=episode', function (st, text, x) {
     var wait = POLL_MS, d;
     if (mine !== session) { return; }
     if (st === 200) {
       d = parse(text);
-      if (d) { render(d); showStatus(''); }
+      if (d) { render(d); extras(d); showStatus(''); }
     } else if (st === 204) {
-      render(null); showStatus('');
+      render(null); extras(null); showStatus('');
+    } else if (!basic && (st === 403 || (st === 401 && /scope|permission/i.test(text)))) {
+      /* accesso senza il nuovo permesso: si continua con le funzioni di base */
+      basic = true;
+      extras(null);
+      wait = 0;
     } else if (st === 401) {
       save('expires', '0');
       showStatus('Token scaduto: provo a rinnovarlo.');
@@ -393,6 +425,97 @@ function poll() {
   });
 }
 
+var basic = false, off = {}, shuffle = false, repeat = 'off', queueFor = '', upNext = null;
+
+function extras(d) {
+  var dev = d && d.device;
+  shuffle = !!(d && d.shuffle_state);
+  repeat = (d && d.repeat_state) || 'off';
+  modes();
+  $('chip').textContent = basic ? 'Accedi di nuovo per attivare i nuovi controlli' :
+    dev ? dev.name : 'Scegli un dispositivo';
+}
+
+function modes() {
+  $('shuffle').className = 'mini' + (shuffle ? ' active' : '');
+  $('repeat').className = 'mini' + (repeat !== 'off' ? ' active' : '') + (repeat === 'track' ? ' one' : '');
+  $('shuffle').style.visibility = basic || off.shuffle ? 'hidden' : '';
+  $('repeat').style.visibility = basic || off.repeat ? 'hidden' : '';
+}
+
+/* chiamata secondaria: senza permesso spegne solo quella funzione, senza avvisi */
+function extra(name, method, path, done, body) {
+  if (off[name]) { return; }
+  api(method, path, function (st, text) {
+    if (st === 403 || (st === 401 && /scope|permission/i.test(text))) { off[name] = true; modes(); }
+    else if (st === 401) { save('expires', '0'); }
+    done(st, text);
+  }, body);
+}
+
+function setMode(name, value) {
+  session++;
+  clearTimeout(pollTimer);
+  modes();
+  extra(name, 'PUT', '/' + name + '?state=' + value, function (st) { schedule(st >= 200 && st < 300 ? 800 : POLL_MS); });
+}
+$('shuffle').onclick = function () { shuffle = !shuffle; setMode('shuffle', shuffle); };
+$('repeat').onclick = function () {
+  repeat = repeat === 'off' ? 'context' : repeat === 'context' ? 'track' : 'off';
+  setMode('repeat', repeat);
+};
+
+function banner(left) {
+  var soon = playing && duration > LEAD_MS && left > 0 && left < LEAD_MS && !off.queue;
+  if (soon && queueFor !== trackKey) { loadQueue(trackKey); }
+  $('toast').className = soon && upNext && queueFor === trackKey ? 'show' : '';
+}
+
+function loadQueue(key) {
+  queueFor = key;
+  upNext = null;
+  extra('queue', 'GET', '/queue', function (st, text) {
+    var j = st === 200 && parse(text), item = j && j.queue && j.queue[0], images, names = [], i;
+    if (!item || key !== trackKey) { return; }
+    images = item.album ? item.album.images : item.images;
+    for (i = 0; item.artists && i < item.artists.length; i++) { names.push(item.artists[i].name); }
+    $('nextTitle').textContent = item.name;
+    $('nextArtist').textContent = names.join(', ') || (item.show ? item.show.name : '');
+    $('nextArt').style.backgroundImage = images && images.length ? 'url("' + images[images.length - 1].url + '")' : 'none';
+    upNext = item;
+  });
+}
+
+function addDevice(dev) {
+  var b = document.createElement('button');
+  b.textContent = dev.name + (dev.is_active ? ' • in uso' : '');
+  b.className = dev.is_active ? 'active' : '';
+  b.disabled = !dev.id || dev.is_restricted;
+  b.onclick = function () {
+    session++;
+    clearTimeout(pollTimer);
+    $('list').textContent = 'Trasferimento…';
+    extra('transfer', 'PUT', '', function (st) {
+      if (st >= 200 && st < 300) { $('devices').style.display = 'none'; schedule(1000); return; }
+      $('list').textContent = 'Trasferimento non riuscito (serve Premium).';
+      schedule(POLL_MS);
+    }, JSON.stringify({ device_ids: [dev.id] }));
+  };
+  $('list').appendChild(b);
+}
+
+$('chip').onclick = function () {
+  if (basic) { return; }
+  $('devices').style.display = 'block';
+  $('list').textContent = off.devices ? 'Elenco non disponibile.' : 'Cerco i dispositivi…';
+  extra('devices', 'GET', '/devices', function (st, text) {
+    var j = st === 200 && parse(text), i;
+    $('list').textContent = !j ? 'Elenco non disponibile.' : j.devices.length ? '' : 'Nessun dispositivo: apri Spotify su uno di essi.';
+    for (i = 0; j && i < j.devices.length; i++) { addDevice(j.devices[i]); }
+  });
+};
+$('closeDev').onclick = function () { $('devices').style.display = 'none'; };
+
 function command(method, path) {
   session++;
   clearTimeout(pollTimer);
@@ -407,7 +530,7 @@ function command(method, path) {
 function layout() {
   var w = window.innerWidth, h = window.innerHeight, solo = document.body.classList.contains('solo');
   var tall = h > w;
-  var size = solo ? Math.min(w, h) : tall ? Math.min(w - 96, h - 380) : Math.min(h - 80, Math.round(w * 0.52));
+  var size = solo ? Math.min(w, h) : tall ? Math.min(w - 96, h - 430) : Math.min(h - 80, Math.round(w * 0.52));
   $('info').style.width = tall ? size + 'px' : '';
   $('cover').style.width = $('cover').style.height = size + 'px';
 }
