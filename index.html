@@ -37,11 +37,31 @@ input,textarea{width:100%;max-width:560px;box-sizing:border-box;padding:10px;fon
 body.solo #app{padding:0;-webkit-justify-content:center;justify-content:center}
 body.solo #info{display:none}
 body.solo #cover{border-radius:0}
+/* animazioni */
+#bg,#bgOld,#coverOld{position:absolute;top:0;left:0;right:0;bottom:0;pointer-events:none}
+#coverOld{background:#181818 center/cover no-repeat;border-radius:inherit;opacity:0}
+#bgOld{opacity:0}
+.out{opacity:1 !important}
+.fading{opacity:0 !important;-webkit-transition:opacity .7s ease;transition:opacity .7s ease}
+#app{position:relative}
+#cover{position:relative;-webkit-transform:scale(.88);transform:scale(.88);-webkit-transition:-webkit-transform .6s cubic-bezier(.2,.9,.3,1.15),opacity .3s;transition:transform .6s cubic-bezier(.2,.9,.3,1.15),opacity .3s}
+body.on #cover,body.solo #cover{-webkit-transform:none;transform:none}
+#title,#artist{-webkit-transition:opacity .3s,-webkit-transform .3s;transition:opacity .3s,transform .3s}
+#info.swap #title,#info.swap #artist{opacity:0;-webkit-transform:translateY(12px);transform:translateY(12px)}
+/* iPad in verticale */
+@media (orientation:portrait){
+#app{-webkit-flex-direction:column;flex-direction:column;-webkit-justify-content:center;justify-content:center}
+#info{-webkit-flex:none;flex:none;margin:36px 0 0}
+#title{font-size:32px;line-height:40px;max-height:80px}
+#ctrl{margin-top:20px}
+}
 </style>
 </head>
 <body>
+<div id="bg"></div>
+<div id="bgOld"></div>
 <div id="app">
-  <div id="cover"></div>
+  <div id="cover"><div id="coverOld"></div></div>
   <div id="info">
     <div id="title">Nessun brano</div>
     <div id="artist">Avvia la musica su un dispositivo Spotify</div>
@@ -227,6 +247,7 @@ function draw() {
 
 function setPlaying(v) {
   playing = v;
+  document.body.classList[v ? 'add' : 'remove']('on');
   $('icon').setAttribute('d', v ? 'M6 4h4v16H6zM14 4h4v16h-4z' : 'M7 4l13 8-13 8z');
 }
 
@@ -235,9 +256,52 @@ var colorOn = load('color') === '1', artUrl = '', tint = null;
 function paint() {
   var on = colorOn && tint;
   document.body.classList[on ? 'add' : 'remove']('tinted');
-  document.body.style.backgroundImage = on ?
+  var next = on ?
     'linear-gradient(to bottom, rgb(' + tint.join(',') + '), rgb(' +
     tint.map(function (v) { return Math.round(v * 0.25); }).join(',') + '))' : 'none';
+  if (next === bgNow) { return; }
+  $('bgOld').style.backgroundImage = bgNow;
+  $('bgOld').style.backgroundColor = bgNow === 'none' ? '#000' : 'transparent';
+  bgNow = next;
+  $('bg').style.backgroundImage = next;
+  crossfade($('bgOld'));
+}
+
+/* mostra subito il livello col contenuto precedente, poi lo dissolve */
+function crossfade(el) {
+  el.className = 'out';
+  void el.offsetWidth;
+  el.className = 'fading';
+}
+
+var bgNow = 'none', trackKey = '', coverNow = 'none';
+
+/* cambio brano: il testo esce, si precarica la copertina, poi entra tutto insieme */
+function change(key, title, artist, url) {
+  var img, done = false, waited = false, loaded = !url;
+  if (key === trackKey) { return; }
+  trackKey = key;
+  $('info').classList.add('swap');
+  function apply() {
+    if (done || !waited || !loaded || key !== trackKey) { return; }
+    done = true;
+    $('coverOld').style.backgroundImage = coverNow;
+    coverNow = url ? 'url("' + url + '")' : 'none';
+    $('cover').style.backgroundImage = coverNow;
+    crossfade($('coverOld'));
+    $('title').textContent = title;
+    $('artist').textContent = artist;
+    $('info').classList.remove('swap');
+    loadColor(url);
+  }
+  function ready() { loaded = true; apply(); }
+  if (url) {
+    img = new Image();
+    img.onload = img.onerror = ready;
+    img.src = url;
+    setTimeout(ready, 2500);
+  }
+  setTimeout(function () { waited = true; apply(); }, 300);
 }
 
 /* Colore prevalente della copertina, privilegiando le tinte vivaci */
@@ -282,19 +346,14 @@ function render(d) {
   if (!item) {
     setPlaying(false);
     progress = duration = 0;
-    $('title').textContent = d ? 'Contenuto non disponibile' : 'Nessun brano';
-    $('artist').textContent = d ? 'Pubblicità o contenuto senza dettagli' : 'Avvia la musica su un dispositivo Spotify';
-    $('cover').style.backgroundImage = 'none';
-    loadColor('');
+    change(d ? 'altro' : '', d ? 'Contenuto non disponibile' : 'Nessun brano',
+      d ? 'Pubblicità o contenuto senza dettagli' : 'Avvia la musica su un dispositivo Spotify', '');
   } else {
     images = item.album ? item.album.images : item.images;
     if (item.artists) {
       for (i = 0; i < item.artists.length; i++) { names.push(item.artists[i].name); }
     } else if (item.show) { names.push(item.show.name); }
-    $('title').textContent = item.name;
-    $('artist').textContent = names.join(', ');
-    $('cover').style.backgroundImage = images && images.length ? 'url("' + images[0].url + '")' : 'none';
-    loadColor(images && images.length ? images[0].url : '');
+    change(item.uri || item.name, item.name, names.join(', '), images && images.length ? images[0].url : '');
     progress = d.progress_ms || 0;
     duration = item.duration_ms;
     stamp = new Date().getTime();
@@ -347,7 +406,9 @@ function command(method, path) {
 
 function layout() {
   var w = window.innerWidth, h = window.innerHeight, solo = document.body.classList.contains('solo');
-  var size = solo ? Math.min(w, h) : Math.min(h - 80, Math.round(w * 0.52));
+  var tall = h > w;
+  var size = solo ? Math.min(w, h) : tall ? Math.min(w - 96, h - 380) : Math.min(h - 80, Math.round(w * 0.52));
+  $('info').style.width = tall ? size + 'px' : '';
   $('cover').style.width = $('cover').style.height = size + 'px';
 }
 
