@@ -41,6 +41,7 @@ body.solo #cover{border-radius:0}
 #bg,#bgOld,#coverOld{position:absolute;top:0;left:0;right:0;bottom:0;pointer-events:none}
 #coverOld{background:#181818 center/cover no-repeat;border-radius:inherit;opacity:0}
 #bgOld{opacity:0}
+#bg,#bgOld{background-position:center;background-size:cover}
 .out{opacity:1 !important}
 .fading{opacity:0 !important;-webkit-transition:opacity .7s ease;transition:opacity .7s ease}
 #app{position:relative}
@@ -278,14 +279,17 @@ function setPlaying(v) {
   $('icon').setAttribute('d', v ? 'M6 4h4v16H6zM14 4h4v16h-4z' : 'M7 4l13 8-13 8z');
 }
 
-var colorOn = load('color') === '1', artUrl = '', tint = null;
+var bgMode = Number(load('bgMode') || load('color')) || 0, artUrl = '', tint = null, blurred = '';
 
 function paint() {
-  var on = colorOn && tint;
-  document.body.classList[on ? 'add' : 'remove']('tinted');
-  var next = on ?
-    'linear-gradient(to bottom, rgb(' + tint.join(',') + '), rgb(' +
-    tint.map(function (v) { return Math.round(v * 0.25); }).join(',') + '))' : 'none';
+  var next = 'none';
+  if (bgMode === 1 && tint) {
+    next = 'linear-gradient(to bottom, rgb(' + tint.join(',') + '), rgb(' +
+      tint.map(function (v) { return Math.round(v * 0.25); }).join(',') + '))';
+  } else if (bgMode === 2 && blurred) {
+    next = 'url("' + blurred + '")';
+  }
+  document.body.classList[next === 'none' ? 'remove' : 'add']('tinted');
   if (next === bgNow) { return; }
   $('bgOld').style.backgroundImage = bgNow;
   $('bgOld').style.backgroundColor = bgNow === 'none' ? '#000' : 'transparent';
@@ -351,17 +355,46 @@ function pickColor(img) {
   return rgb.map(function (v) { return Math.round(v * k); });
 }
 
+function blurArt(img) {
+  var n = 64, c = document.createElement('canvas'), g = c.getContext('2d'), data, p, src, pass, x, y, k, ch, sum, count, step;
+  c.width = c.height = n;
+  g.drawImage(img, 0, 0, n, n);
+  data = g.getImageData(0, 0, n, n);
+  p = data.data;
+  for (pass = 0; pass < 4; pass++) {
+    src = [].slice.call(p);
+    step = pass % 2; /* alterna orizzontale e verticale */
+    for (y = 0; y < n; y++) {
+      for (x = 0; x < n; x++) {
+        for (ch = 0; ch < 3; ch++) {
+          sum = count = 0;
+          for (k = -5; k <= 5; k++) {
+            var xx = step ? x : x + k, yy = step ? y + k : y;
+            if (xx >= 0 && xx < n && yy >= 0 && yy < n) { sum += src[(yy * n + xx) * 4 + ch]; count++; }
+          }
+          p[(y * n + x) * 4 + ch] = sum / count;
+        }
+      }
+    }
+  }
+  g.putImageData(data, 0, 0);
+  g.fillStyle = 'rgba(0,0,0,0.5)';
+  g.fillRect(0, 0, n, n);
+  return c.toDataURL('image/jpeg', 0.9);
+}
+
 function loadColor(url) {
   var img;
   if (url === artUrl) { return; }
   artUrl = url;
   tint = null;
+  blurred = '';
   if (!url) { paint(); return; }
   img = new Image();
   img.crossOrigin = 'anonymous';
   img.onload = function () {
     if (url !== artUrl) { return; }
-    try { tint = pickColor(img); } catch (e) { tint = null; }
+    try { tint = pickColor(img); blurred = blurArt(img); } catch (e) {}
     paint();
   };
   img.onerror = function () { if (url === artUrl) { paint(); } };
@@ -542,8 +575,9 @@ function start() {
 
 $('cover').onclick = function () {
   if (this.held) { this.held = false; return; }
-  document.body.classList.toggle('solo');
-  layout();
+  bgMode = (bgMode + 1) % 3; /* 0 nero, 1 gradiente, 2 copertina sfocata */
+  save('bgMode', String(bgMode));
+  paint();
 };
 $('play').onclick = function () {
   if (this.held) { this.held = false; return; }
@@ -604,9 +638,8 @@ function longPress(el, action) {
 }
 longPress($('play'), function () { $('panel').style.display = 'block'; });
 longPress($('cover'), function () {
-  colorOn = !colorOn;
-  save('color', colorOn ? '1' : '0');
-  paint();
+  document.body.classList.toggle('solo');
+  layout();
 });
 
 /* Accesso automatico: solo l'iPad con iOS 9, quando è scollegato, legge chiave.txt.
