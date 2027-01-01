@@ -73,6 +73,17 @@ body.on #cover,body.solo #cover{-webkit-transform:none;transform:none}
 #devices{display:none;position:absolute;top:0;left:0;right:0;bottom:0;overflow:auto;background:rgba(0,0,0,.95);text-align:center;padding:80px 40px}
 #list button{display:block;width:100%;max-width:420px;margin:0 auto 8px;padding:16px;background:#282828;border-radius:8px;font-size:17px}
 #list button.active{color:#1db954}
+/* orologio */
+#clock{position:absolute;top:0;left:0;right:0;bottom:0;background:#000;display:-webkit-flex;display:flex;-webkit-flex-direction:column;flex-direction:column;-webkit-align-items:center;align-items:center;-webkit-justify-content:center;justify-content:center;opacity:0;visibility:hidden;-webkit-transition:opacity 1s ease,visibility 0s linear 1s;transition:opacity 1s ease,visibility 0s linear 1s}
+#face{text-align:center;-webkit-transform:translateY(40px) scale(.92);transform:translateY(40px) scale(.92);-webkit-transition:-webkit-transform 1.2s cubic-bezier(.2,.8,.2,1);transition:transform 1.2s cubic-bezier(.2,.8,.2,1)}
+#time{font-size:30vmin;line-height:1;font-weight:100;letter-spacing:-.03em;white-space:nowrap}
+#secs{width:40vmin;height:2px;margin:3vmin auto;background:#222}
+#secsFill{height:2px;width:0;background:#999;-webkit-transition:width .5s linear;transition:width .5s linear}
+#date{font-size:3.4vmin;font-weight:300;color:#999;letter-spacing:.25em;text-transform:uppercase}
+#app{-webkit-transition:opacity .8s ease,-webkit-transform .8s ease;transition:opacity .8s ease,transform .8s ease}
+body.clock #clock{opacity:1;visibility:visible;-webkit-transition:opacity 1s ease;transition:opacity 1s ease}
+body.clock #face{-webkit-transform:none;transform:none}
+body.clock #app{opacity:0;-webkit-transform:scale(.94);transform:scale(.94)}
 </style>
 </head>
 <body>
@@ -97,6 +108,7 @@ body.on #cover,body.solo #cover{-webkit-transform:none;transform:none}
 </div>
 <div id="toast"><div id="nextArt"></div><div id="nextText"><div>A seguire</div><div id="nextTitle"></div><div id="nextArtist"></div></div></div>
 <div id="devices"><h2>Dispositivi</h2><div id="list"></div><button class="pill" id="closeDev">Chiudi</button></div>
+<div id="clock"><div id="face"><div id="time"></div><div id="secs"><div id="secsFill"></div></div><div id="date"></div></div></div>
 <div id="status"><span id="msg"></span> <button class="pill" id="relogin">Rifai il login</button></div>
 <div id="panel">
   <h2>Trasferisci accesso</h2>
@@ -124,6 +136,7 @@ var POLL_MS = 4000;
 /* ============================ */
 
 var SCOPES = 'user-read-currently-playing user-read-playback-state user-modify-playback-state';
+var IDLE_MS = 120000; /* dopo quanto senza musica compare l'orologio */
 var LEAD_MS = 15000; /* anticipo del banner «A seguire» */
 var playing = false, progress = 0, duration = 0, stamp = 0;
 var pollTimer = null, waiting = [], refreshing = false, session = 0;
@@ -403,6 +416,7 @@ function loadColor(url) {
 
 function render(d) {
   var item = d && d.item, images, names = [], i;
+  noTrack = !d; /* vero solo se Spotify non ha proprio nessun brano (204) */
   if (!item) {
     setPlaying(false);
     progress = duration = 0;
@@ -658,6 +672,29 @@ function checkKeyFile() {
   });
 }
 setInterval(checkKeyFile, 10000);
+
+var idleSince = new Date().getTime(), clockOn = false, noTrack = false;
+var DAYS = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato'];
+var MONTHS = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
+
+function tick() {
+  var d = new Date(), now = d.getTime(), show;
+  if (!noTrack || $('login').style.display === 'block') { idleSince = now; }
+  show = now - idleSince >= IDLE_MS;
+  if (show) {
+    $('time').textContent = ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+    $('date').textContent = DAYS[d.getDay()] + ' ' + d.getDate() + ' ' + MONTHS[d.getMonth()];
+    $('secsFill').style.width = (d.getSeconds() / 59 * 100) + '%';
+  }
+  if (show !== clockOn) {
+    clockOn = show;
+    document.body.classList[show ? 'add' : 'remove']('clock');
+    if (show) { $('devices').style.display = $('panel').style.display = 'none'; }
+  }
+}
+setInterval(tick, 500);
+/* un tocco riporta al player per altri due minuti */
+$('clock').onclick = function () { idleSince = new Date().getTime(); tick(); };
 
 window.onresize = layout;
 window.addEventListener('orientationchange', function () { setTimeout(layout, 300); });
